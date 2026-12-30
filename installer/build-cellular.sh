@@ -19,7 +19,11 @@ test -f "$pkg/bin/qemu-system-aarch64.exe"
 test "$(tr -d '\r\n' < "$pkg/VERSION")" = '0.6.1'
 cp app/vphone{,-ctl,-make,-devices,-cellular}.ps1 CELLULAR.txt "$pkg/"
 cp maker/vphone_make.py "$pkg/maker/"
-out="$repo/dist/vphone-cellular-0.6.1-beta.1-setup.exe"
+out="$repo/dist/vphone-cellular-0.6.1-beta.2-setup.exe"
 makensis -V2 "-DSRC=$pkg" "-DOUT=$out" -DVERSION=0.6.1 installer/vphone-windows.nsi
 "${SEVENZIP:-7z}" t "$out" >/dev/null
 sha256sum "$out"
+update="$repo/dist/vphone-cellular-0.6.1-beta.2-update.exe"
+makensis -V2 "-DSRC=$pkg" "-DOUT=$update" -DVERSION=0.6.1 -DUPDATE_ONLY installer/vphone-windows.nsi
+"${SEVENZIP:-7z}" t "$update" >/dev/null
+sha256sum "$update"

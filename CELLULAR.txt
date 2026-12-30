@@ -1,6 +1,39 @@
-vphone Cellular  |  0.6.1 Beta 1
+vphone Cellular  |  0.6.1 Beta 2
 Independent Windows x64 build for simulated cellular service
 
+Updating Beta 1
+Choose Phone > Shut down and wait for the window to close. Close the maker.
+Keep Beta 1 installed. Run the small update, or use the full setup in the
+same app directory. Start vphone-cellular to use your current phone.
+The installer does not install iOS or change your phone's disk.
+Help > About identifies the build. Both installers are unsigned.
+
+Performance on an existing phone
+Open Phones in the Start menu, select a phone and choose Performance...
+You can also use Phone > Performance... while the phone is running.
+The defaults are 8 GB of guest memory and automatic CPU allocation.
+On a 16 GB PC try 6 GB and a limit of 6 virtual CPUs. Save and start the
+phone again. If it starts slowly or becomes unstable, use Phones >
+Performance... > Restore defaults > Save before the next start.
+Settings apply to this phone on this PC. Shut down other virtual phones.
+
+Optional separate iOS 26.6.2 phone
+Open Phones > Make a phone... and select one of these Windows profiles.
+  iPhone 16 (Performance), iOS 26.6.2    430 x 932  (1x)
+  iPhone 16 (2x), iOS 26.6.2             860 x 1864 (2x)
+Use the suggested empty folder, then Start. The new phone needs a separate
+installation. Allow about 73 GiB free during creation and about 12.5 GB
+of firmware downloads before cache reuse. Your iOS 27 phone stays listed.
+The lower resolution draws one quarter of the pixels. A speed improvement
+is not guaranteed. The current iOS 27 profile keeps its 2x display.
+Both iOS 26 profiles and reduced memory are experimental on Windows.
+
+OpenGL ES
+Help > OpenGL ES status... shows the last setup result recorded in Beta 2.
+Help > Save logs for a report... includes it. A short read is retried once.
+This check concerns apps that use OpenGL ES. It is not a GPU benchmark.
+
+Making a new phone and setting up a simulated line
 1. Start vphone-cellular from the Windows Start menu. Make a new iPhone 16.
    Use the native Windows maker. Leave "Make it in WSL instead" unchecked.
    The original maker estimates about 75 GiB free and 14 GB of downloads.

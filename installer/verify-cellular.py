@@ -33,7 +33,7 @@ def machine(path):
             raise SystemExit('Missing PE signature')
         return struct.unpack('<H', f.read(2))[0]
 
-def verify(base, out):
+def verify(base, out, update=None):
     if checksum(base) != base_sha:
         raise SystemExit('Unexpected upstream package')
     if machine(out) not in (0x14c, 0x8664):
@@ -54,6 +54,17 @@ def verify(base, out):
             raise SystemExit('The emulator is not x86-64')
         print('Verified', len(actual), 'payload files, including the x64 emulator and the edited scripts')
         print(checksum(out), out.name)
+        if update:
+            if machine(update) not in (0x14c, 0x8664):
+                raise SystemExit('Unexpected updater architecture')
+            patch = extract(update, Path(working)/'update')
+            wanted = {name: expected[name] for name in ('vphone.ps1', 'vphone-devices.ps1',
+                      'vphone-ctl.ps1', 'vphone-make.ps1', 'vphone-cellular.ps1',
+                      'maker/vphone_make.py', 'CELLULAR.txt')}
+            if patch != wanted:
+                raise SystemExit('Updater files do not match the installer')
+            print('Verified all seven updater files')
+            print(checksum(update), update.name)
 
 if __name__ == '__main__':
     verify(*map(Path,sys.argv[1:]))

@@ -34,6 +34,54 @@ class Handler(socketserver.StreamRequestHandler):
         self.wfile.write(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n'%len(body)+body)
 
 class Cellular(unittest.TestCase):
+    def test_incomplete_graphics_reply(self):
+        # Use the actual HTTP reader and first-boot wrapper. The fake server
+        # only accepts the first read and always closes the reply early.
+        class ShortRead(socketserver.StreamRequestHandler):
+            def handle(self):
+                assert self.rfile.readline() == b'CONNECT 1339\n'
+                self.wfile.write(b'OK 1339\n')
+                request = self.rfile.readline()
+                self.server.seen.append(request)
+                assert request.startswith(b'GET /v1/files/content?path=')
+                while self.rfile.readline() not in (b'\r\n', b''):
+                    pass
+                self.wfile.write(b'HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n1234')
+
+        script = """
+        $ErrorActionPreference = 'Stop'
+        $Port = [int]$env:TEST_PORT
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($env:TEST_CTL,[ref]$null,[ref]$errors)
+        if ($errors.Count) { throw $errors[0] }
+        foreach ($fn in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
+          $n.Name -in 'Invoke-VphoneGLESSetup','Receive-VphoneGLESFile','Invoke-VphonedHttp','Enable-VphoneGLES'},$true)) {
+            . ([scriptblock]::Create($fn.Extent.Text))
+        }
+        try { Invoke-VphoneGLESSetup $env:TEMP; throw 'expected a short read' }
+        catch { if ($_.Exception.Message -notlike '*incomplete HTTP body*') { throw } }
+        exit 0
+        """
+        with tempfile.TemporaryDirectory() as tmp, socketserver.TCPServer(('127.0.0.1',0), ShortRead) as server:
+            server.seen = []
+            folder = Path(tmp)
+            (folder/'.opengles-pending').touch()
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                subprocess.run([os.environ.get('PWSH','pwsh'), '-NoProfile', '-Command', script],
+                               env={**os.environ, 'TEMP':tmp, 'TEST_PORT':str(server.server_address[1]),
+                                    'TEST_CTL':str(ROOT/'app/vphone-ctl.ps1')}, timeout=30, check=True)
+            finally:
+                server.shutdown()
+                thread.join()
+            self.assertEqual(len(server.seen), 2)
+            self.assertEqual(server.seen[0], server.seen[1])
+            self.assertTrue((folder/'.opengles-pending').exists())
+            result = (folder/'opengl-es.log').read_text()
+            self.assertIn('Read active boot folder (attempt 2)', result)
+            self.assertIn('4 of 40 bytes received', result)
+
     def test_worker(self):
         with socketserver.TCPServer(('127.0.0.1',0),Handler) as server:
             server.state = dict(state=7,provider_running=True,enabled=True,carrier1='Carrier',carrier2='Carrier 2',

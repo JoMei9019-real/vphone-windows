@@ -16,11 +16,15 @@ argument. With no arguments the script downloads it from that release.
 bash installer/build-cellular.sh ./vphone-windows-0.6.1-setup.exe
 ```
 
+The small update requires an existing Cellular 0.6.1 Beta 1 installation.
+It uses the registered app directory. Close the phone and maker first.
+The full installer and update leave the phone list and disks in place.
+
 Check every installed file against the original runtime or the edited
 source. The new installer stub is separate from the 64-bit emulator.
 
 ```sh
-python3 installer/verify-cellular.py ./vphone-windows-0.6.1-setup.exe dist/vphone-cellular-0.6.1-beta.1-setup.exe
+python3 installer/verify-cellular.py ./vphone-windows-0.6.1-setup.exe dist/vphone-cellular-0.6.1-beta.2-setup.exe dist/vphone-cellular-0.6.1-beta.2-update.exe
 ```
 
 ## Tests
@@ -42,9 +46,24 @@ for WinForms controls. It does not assess visual layout.
 pwsh -NoProfile -File app/tests/cellular-dialog.ps1
 ```
 
+Run the profile, settings, resume and short-read checks with PowerShell
+and Python. Use VPHONE_BUNDLE_SCRIPT to include the stock bundle writer
+from an extracted 0.6.1 installer, with empty disk creation disabled.
+
+```sh
+pwsh -NoProfile -File app/tests/cellular-beta2.ps1
+```
+
+```sh
+VPHONE_BUNDLE_SCRIPT=./extracted/maker/setup/lib/make-bundle.py python3 app/tests/test_profiles.py -v
+```
+
 ## Windows validation still needed
 
-1. Install into the default separate directory and make a fresh iPhone 16.
+1. Test the update on Beta 1 with a shut-down iOS 27 phone. Check that the
+   phone is listed and starts. Try Phones > Performance... and restore defaults.
+   Use Phones > Make a phone... to create each iOS 26 profile separately.
+   Confirm size, first start, Help > OpenGL ES status... and shutdown.
 2. Wait for Ready. In Phone > Cellular... choose Vodafone.de / 5G SA and Apply.
 3. Reopen iOS Settings. Verify that Cellular shows the line. Compare Control
    Center and the status bar with the reported SIM state.

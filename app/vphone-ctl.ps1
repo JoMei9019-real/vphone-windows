@@ -143,7 +143,7 @@ function Invoke-VphonedHttp([string]$Method, [string]$Path, [string]$Body, [int]
                 $hbuf = $grown
             }
             $n = $s.Read($hbuf, $hlen, $hbuf.Length - $hlen)
-            if ($n -le 0) { throw 'incomplete HTTP headers' }
+            if ($n -le 0) { throw "incomplete HTTP headers ($hlen bytes received)" }
             $hlen += $n
         }
         if ($hdrEnd -gt 65536) { throw 'HTTP headers too large' }
@@ -153,6 +153,7 @@ function Invoke-VphonedHttp([string]$Method, [string]$Path, [string]$Body, [int]
         $lengths = [regex]::Matches($headers, '(?im)^Content-Length:\s*(\d+)\s*\r$')
         if ($lengths.Count -ne 1) { throw 'missing or invalid Content-Length' }
         $left = [long]$lengths[0].Groups[1].Value
+        $expectedLength = $left
         $ok = $status -ge 200 -and $status -lt 300
         $extra = $hlen - $hdrEnd
         $take = [int][Math]::Min([long]$extra, $left)
@@ -162,7 +163,7 @@ function Invoke-VphonedHttp([string]$Method, [string]$Path, [string]$Body, [int]
             if ($take -gt 0) { $target.Write($hbuf, $hdrEnd, $take); $left -= $take }
             while ($left -gt 0) {
                 $n = $s.Read($rbuf, 0, [int][math]::Min([long]$rbuf.Length, $left))
-                if ($n -le 0) { throw 'incomplete HTTP body' }
+                if ($n -le 0) { throw "incomplete HTTP body ($($expectedLength - $left) of $expectedLength bytes received)" }
                 $target.Write($rbuf, 0, $n); $left -= $n
             }
             return ''
@@ -175,7 +176,7 @@ function Invoke-VphonedHttp([string]$Method, [string]$Path, [string]$Body, [int]
             if ($take -gt 0) { [Buffer]::BlockCopy($hbuf, $hdrEnd, $bodyBuf, 0, $take); $pos = $take; $left -= $take }
             while ($left -gt 0) {
                 $n = $s.Read($bodyBuf, $pos, [int]$left)
-                if ($n -le 0) { throw 'incomplete HTTP body' }
+                if ($n -le 0) { throw "incomplete HTTP body ($($expectedLength - $left) of $expectedLength bytes received)" }
                 $pos += $n; $left -= $n
             }
             $text = [Text.Encoding]::UTF8.GetString($bodyBuf, 0, $pos)
@@ -184,7 +185,7 @@ function Invoke-VphonedHttp([string]$Method, [string]$Path, [string]$Body, [int]
             if ($take -gt 0) { $ms.Write($hbuf, $hdrEnd, $take); $left -= $take }
             while ($left -gt 0) {
                 $n = $s.Read($rbuf, 0, [int][math]::Min([long]$rbuf.Length, $left))
-                if ($n -le 0) { throw 'incomplete HTTP body' }
+                if ($n -le 0) { throw "incomplete HTTP body ($($expectedLength - $left) of $expectedLength bytes received)" }
                 $ms.Write($rbuf, 0, $n); $left -= $n
             }
             $text = [Text.Encoding]::UTF8.GetString($ms.GetBuffer(), 0, [int]$ms.Length)
@@ -388,24 +389,71 @@ function Add-VphoneGLESKey([string]$Path, [string]$Out) {
 # The running phone's installed kernel file gets the key; the kernel as it was stays beside it as
 # "kernelcache.before-opengles". The new file is written under another name, read back and
 # compared before it takes the kernel's name. It takes effect at the phone's next start.
+# Retain the latest result after the status bar returns to Home. Do not copy
+# request URLs, device IDs or guest file contents into the report.
+function Invoke-VphoneGLESSetup([string]$Folder) {
+    if (-not $Folder) { return Enable-VphoneGLES }
+    $report = Join-Path $Folder 'opengl-es.log'
+    $pending = Join-Path $Folder '.opengles-pending'
+    $lock = $null
+    try {
+        try {
+            $lock = [IO.FileStream]::new((Join-Path $Folder '.opengles-busy'), 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
+        } catch { throw 'OpenGL ES setup is busy or the folder is read-only.' }
+        $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz'
+        try { [IO.File]::WriteAllText($report, "$stamp`r`nSetup started. No result yet.") } catch { }
+        try {
+            $result = [string](Enable-VphoneGLES)
+        } catch {
+            $message = $_.Exception.Message -replace '[a-fA-F0-9]{40,}', '<id>'
+            $message = $message.Replace($Folder, '<phone>')
+            if ($env:TEMP) { $message = $message.Replace($env:TEMP, '<temp>') }
+            if ($message.Length -gt 1400) { $message = $message.Substring(0, 1400) + '...' }
+            try { [IO.File]::WriteAllText($report, "$stamp`r`nSetup failed. $message") } catch { }
+            throw $message
+        }
+        try { [IO.File]::Delete($pending) } catch { $result += '. Could not remove the pending marker.' }
+        try { [IO.File]::WriteAllText($report, "$stamp`r`n$result") } catch { }
+        return $result
+    } finally { if ($lock) { $lock.Dispose() } }
+}
+
+# A short read can happen while iOS is busy at first boot. Restart that GET
+# once from byte zero. Never replay a write after losing a reply.
+function Receive-VphoneGLESFile($Url, $Timeout, $Path, $Stage) {
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        try {
+            [void](Invoke-VphonedHttp 'GET' $Url $null $Timeout $null $Path)
+            return
+        } catch {
+            if ($attempt -eq 1 -and $_.Exception.Message -like '*incomplete HTTP*') {
+                Start-Sleep -Milliseconds 1200
+                continue
+            }
+            throw "$Stage (attempt $attempt) - $($_.Exception.Message)"
+        }
+    }
+}
+
 function Enable-VphoneGLES {
     $url = { param([string]$guest) '/v1/files/content?path=' + [Uri]::EscapeDataString($guest) }
     $work = Join-Path $env:TEMP ('vphone-opengles-' + [Guid]::NewGuid().ToString('N'))
     [void][IO.Directory]::CreateDirectory($work)
     try {
         $active = Join-Path $work 'active'
-        [void](Invoke-VphonedHttp 'GET' (& $url '/private/preboot/active') $null 60000 $null $active)
+        Receive-VphoneGLESFile (& $url '/private/preboot/active') 60000 $active 'Read active boot folder'
         $boot = ([IO.File]::ReadAllText($active)).Trim()
         if ($boot -notmatch '^[0-9A-Fa-f]{40,}$') { throw 'could not find the folder iOS starts from' }
         $dir = "/private/preboot/$boot/System/Library/Caches/com.apple.kernelcaches"
         $names = @((Invoke-Vphoned 'files.list' @{ path = $dir } 60000).entries | ForEach-Object { $_.name })
         if ($names -notcontains 'kernelcache') { throw 'could not find the installed kernel file' }
         $old = Join-Path $work 'kernelcache'; $new = Join-Path $work 'kernelcache.new'; $back = Join-Path $work 'kernelcache.back'
-        [void](Invoke-VphonedHttp 'GET' (& $url "$dir/kernelcache") $null 300000 $null $old)
+        Receive-VphoneGLESFile (& $url "$dir/kernelcache") 300000 $old 'Download current file'
         if (-not (Add-VphoneGLESKey $old $new)) { return 'OpenGL ES is already on in this phone' }
         if ($names -contains 'kernelcache.new') { [void](Invoke-Vphoned 'files.remove' @{ path = "$dir/kernelcache.new" } 60000) }
-        [void](Invoke-VphonedHttp 'PUT' (& $url "$dir/kernelcache.new") $null 300000 $new)
-        [void](Invoke-VphonedHttp 'GET' (& $url "$dir/kernelcache.new") $null 300000 $null $back)
+        try { [void](Invoke-VphonedHttp 'PUT' (& $url "$dir/kernelcache.new") $null 300000 $new) }
+        catch { throw "Upload - $($_.Exception.Message)" }
+        Receive-VphoneGLESFile (& $url "$dir/kernelcache.new") 300000 $back 'Read back uploaded file'
         $sha = [Security.Cryptography.SHA256]::Create()
         try {
             $sNew = [IO.File]::OpenRead($new)
@@ -772,9 +820,8 @@ function Invoke-VphonePoll($p) {
         $pending = $(if ($p.folder) { Join-Path $p.folder '.opengles-pending' })
         if ($pending -and (Test-Path -LiteralPath $pending)) {
             try {
-                $a.text = [string](Enable-VphoneGLES)
-                Remove-Item -LiteralPath $pending -Force
-            } catch { $a.text = "OpenGL ES was not turned on: $_. Use Phone > Turn on OpenGL ES..." }
+                $a.text = Invoke-VphoneGLESSetup $p.folder
+            } catch { $a.text = 'OpenGL ES setup failed. See Help > OpenGL ES status...' }
         }
         # iOS kills an app that takes too long to draw its first screen. Emulated, heavy apps do, so
         # give them ten times as long. SpringBoard reads this when it next starts.
@@ -1083,7 +1130,7 @@ namespace VPhone {
         if ($newer) { $news.Text = "Upstream $latest is available (without Cellular)"; & $showNews }
         if ($st.asked) {
             $text = if ($newer) { "Upstream $latest is available (without Cellular). You have $version.`n`nOpen the download page?" }
-                    elseif ($latest) { "Upstream base version: $version. This is the Cellular beta." }
+                    elseif ($latest) { "Upstream base version: $version. This is Cellular Beta 2." }
                     else { 'Could not reach GitHub to check.' }
             if ($newer) {
                 if ([Windows.Forms.MessageBox]::Show($f, $text, 'vphone-windows', 'YesNo', 'Information') -eq 'Yes') {
@@ -1234,7 +1281,7 @@ namespace VPhone {
     # meanwhile. $later runs $what there (its own text, so it sees only its arguments and the
     # functions below), then calls $then here with the result and, if it failed, the reason.
     $iss = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
-    foreach ($name in 'Get-VPhoneCellular', 'Set-VPhoneCellular', 'Format-VphonedError', 'Invoke-VphonedHttp', 'Invoke-Vphoned', 'Save-VphoneScreenshot', 'Sync-VphoneClock', 'Get-VphoneApps', 'Invoke-Qmp', 'Get-VphoneFold', 'Switch-VphoneFold', 'Switch-SilentMode', 'Add-VphoneGLESKey', 'Enable-VphoneGLES', 'Enable-VphoneSsh', 'Read-VphoneBytes', 'Get-BigEndian32', 'Get-VphoneAdhocFixes', 'Repair-VphoneTweakSignatures', 'Test-RecoveryMode', 'Invoke-VphonePoll') {
+    foreach ($name in 'Get-VPhoneCellular', 'Set-VPhoneCellular', 'Format-VphonedError', 'Invoke-VphonedHttp', 'Invoke-Vphoned', 'Save-VphoneScreenshot', 'Sync-VphoneClock', 'Get-VphoneApps', 'Invoke-Qmp', 'Get-VphoneFold', 'Switch-VphoneFold', 'Switch-SilentMode', 'Add-VphoneGLESKey', 'Enable-VphoneGLES', 'Receive-VphoneGLESFile', 'Invoke-VphoneGLESSetup', 'Enable-VphoneSsh', 'Read-VphoneBytes', 'Get-BigEndian32', 'Get-VphoneAdhocFixes', 'Repair-VphoneTweakSignatures', 'Test-RecoveryMode', 'Invoke-VphonePoll') {
         $iss.Commands.Add((New-Object Management.Automation.Runspaces.SessionStateFunctionEntry($name, (Get-Item "function:$name").Definition)))
     }
     foreach ($v in @(@('Port', $Port), @('Qmp', $Qmp), @('ErrorActionPreference', 'Stop'))) {
@@ -1580,15 +1627,15 @@ namespace VPhone {
     $openGLGo = $run
     $i = New-Object Windows.Forms.ToolStripMenuItem; $i.Text = 'Turn on &OpenGL ES...'
     $i.Add_Click({
-        $answer = [Windows.Forms.MessageBox]::Show($f, "Apps that draw with OpenGL ES show a black screen on a phone made before 0.5.32, because iOS finds no OpenGL ES renderer for the phone's graphics driver. This adds the missing entry to the phone's kernel file. A phone made with 0.5.32 or later has it already, and then nothing is changed.`n`nThe kernel file as it was stays on the phone as ""kernelcache.before-opengles"". The change works from the phone's next start: shut it down and start it again.`n`nTurn OpenGL ES on?", 'OpenGL ES', 'YesNo', 'Question', 'Button2')
-        if ($answer -eq 'Yes') { & $openGLGo { Enable-VphoneGLES } $null @() }
+        $answer = [Windows.Forms.MessageBox]::Show($f, "Apps that draw with OpenGL ES show a black screen on a phone made before 0.5.32, because iOS finds no OpenGL ES renderer for the phone's graphics driver. This adds the missing entry to the phone's kernel file. If the entry is already present, the file is left unchanged. This check is separate from the speed of the iOS interface.`n`nThe kernel file as it was stays on the phone as ""kernelcache.before-opengles"". The change works from the phone's next start: shut it down and start it again.`n`nTurn OpenGL ES on?", 'OpenGL ES', 'YesNo', 'Question', 'Button2')
+        if ($answer -eq 'Yes') { & $openGLGo { param($folder) Invoke-VphoneGLESSetup $folder } $null @($VM) }
     }.GetNewClosure())
     [void]$mPhone.DropDownItems.Add($i)
     # The launcher makes the OpenGL ES mipmap fix (vphone-glfix.ps1) by itself once per phone. This
     # asks for it again (after a failure, or for a disk copied back from elsewhere): it leaves the
     # request in the phone folder, shuts the phone down and starts it again.
     $mipmapItem = New-Object Windows.Forms.ToolStripMenuItem; $mipmapItem.Text = 'Fix OpenGL ES &mipmaps...'
-    $mipmapItem.Enabled = [bool]$VM
+    $mipmapItem.Enabled = [bool]$VM -and $info.Ios -notlike '26.*'
     $mipmapItem.Add_Click({
         if ($st.closing) { return }
         if ($st.install) { $state.Text = 'Wait until the app is installed'; return }
@@ -1610,6 +1657,10 @@ namespace VPhone {
         & $openCellular $f $later
     }.GetNewClosure())
     [void]$mPhone.DropDownItems.Add($cellularItem)
+    $performance = New-Object Windows.Forms.ToolStripMenuItem('Performance...')
+    $performance.Enabled = [bool]$VM
+    $performance.Add_Click({ Show-PhonePerformance $f $VM })
+    [void]$mPhone.DropDownItems.Add($performance)
     # A new phone has Location Services off and no position (it has no GPS). This turns them on and
     # sets the position the user types, as Settings and a simulated location would; nothing is
     # changed without asking. Weather still asks for its permission once, as on a phone.
@@ -1860,6 +1911,20 @@ namespace VPhone {
         [void]$mView.DropDownItems.Add($i)
     }
     $mHelp = New-Object VPhone.FrameMenuCategory; $mHelp.Text = '&Help'
+    $glesStatus = New-Object Windows.Forms.ToolStripMenuItem('OpenGL ES status...')
+    $glesStatus.Enabled = [bool]$VM
+    $glesStatus.Add_Click({
+        $path = Join-Path $VM 'opengl-es.log'
+        $pending = Test-Path -LiteralPath (Join-Path $VM '.opengles-pending')
+        $message = 'No setup result has been recorded by Beta 2 for this phone.'
+        try {
+            if (Test-Path -LiteralPath $path) { $message = (Get-Content -LiteralPath $path -Encoding UTF8 -TotalCount 10) -join "`r`n" }
+        } catch { $message = 'Cannot read the OpenGL ES log.' }
+        if ($pending) { $message += "`r`n`r`nSetup is pending. Wait until iOS is ready before trying Phone > Turn on OpenGL ES..." }
+        $message += "`r`n`r`nThis is the last setup result. It does not measure graphics performance."
+        [void][Windows.Forms.MessageBox]::Show($f, $message, 'OpenGL ES status', 'OK', 'Information')
+    })
+    [void]$mHelp.DropDownItems.Add($glesStatus)
     $troubles = 'https://atomsprout.com/vphone-windows/docs/guide/troubleshooting#recovery-mode'
     foreach ($h in @(@('&Website', 'https://atomsprout.com/vphone-windows/'), @('&Discord', 'https://discord.gg/eGzEaP6TzR'),
                      @('&Telegram', 'https://t.me/atomsprout'), @('Follow on &X', 'https://x.com/everettjf'), @('The phone does not &start', $troubles), @('&Report a problem', 'https://github.com/atomsprout/vphone-windows/issues'))) {
@@ -1877,6 +1942,7 @@ namespace VPhone {
         $lines.Add('vphone-windows ' + $(if ($ver) { $ver } else { 'development copy' }))
         $lines.Add('saved ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz'))
         $lines.Add('status: ' + $status)
+        $lines.Add('Cellular Beta 2, guest: ' + $env:VPHONE_CELLULAR_GUEST)
         try {
             $os = Get-CimInstance Win32_OperatingSystem
             $lines.Add('Windows: ' + $os.Caption + ' ' + $os.Version)
@@ -1898,7 +1964,7 @@ namespace VPhone {
         try { $lines.Add('power: ' + $(if ([Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq 'Online') { 'mains' } else { 'battery' }) + ', plan ' + ((powercfg /getactivescheme) -replace '^.*\((.*)\)\s*$', '$1')) } catch {}
         try { $d = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot((Resolve-Path -LiteralPath $folder).Path)); $lines.Add(('phone drive: {0}, free {1:N0} GB' -f $d.DriveFormat, ($d.AvailableFreeSpace / 1GB))) } catch {}
         $files = New-Object Collections.Generic.List[object]
-        foreach ($n in 'qemu.err.log', 'serial.log', 'qemu.out.log', 'restore-info.json', 'gfx-res') { $files.Add(@($n, (Join-Path $folder $n))) }
+        foreach ($n in 'qemu.err.log', 'serial.log', 'qemu.out.log', 'restore-info.json', 'gfx-res', 'opengl-es.log') { $files.Add(@($n, (Join-Path $folder $n))) }
         # After a crash of the emulator: the log of that run, kept by the launcher, and the newest dump file.
         if (Test-Path -LiteralPath (Join-Path $folder 'qemu.err.crash.log')) { $files.Add(@('qemu.err.crash.log', (Join-Path $folder 'qemu.err.crash.log'))) }
         $dump = Get-ChildItem -LiteralPath $folder -Filter 'crash-*.dmp' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -1946,8 +2012,8 @@ namespace VPhone {
     [void]$mHelp.DropDownItems.Add($upd)
     $about = New-Object Windows.Forms.ToolStripMenuItem; $about.Text = '&About'
     $about.Add_Click({
-        $v = if ($version) { "Version $version" } else { 'Development copy' }
-        [void][Windows.Forms.MessageBox]::Show($f, "vphone-windows`n$v`n`nA virtual iPhone in a window on Windows.`nAn AtomSprout project. It contains no Apple software.`n`nhttps://atomsprout.com/vphone-windows/", 'About vphone-windows', 'OK', 'Information')
+        $v = if ($version) { "Version $version Cellular Beta 2" } else { 'Development copy' }
+        [void][Windows.Forms.MessageBox]::Show($f, "vphone-cellular`n$v`n`nAn independent build based on vphone-windows by AtomSprout.`nThis installer contains no iOS image.`n`nhttps://atomsprout.com/vphone-windows/", 'About vphone-windows', 'OK', 'Information')
     }.GetNewClosure())
     [void]$mHelp.DropDownItems.Add($about)
     foreach ($m in $mPhone, $mView, $mHelp) {
@@ -2528,7 +2594,7 @@ elseif ($Unlock) { Invoke-Vphoned 'screen.unlock' | ConvertTo-Json -Compress }
 elseif ($Clock) { Sync-VphoneClock | ConvertTo-Json -Compress }
 elseif ($Screenshot) { Save-VphoneScreenshot $Screenshot; "saved $Screenshot" }
 elseif ($OpenGLES) {
-    try { Enable-VphoneGLES; exit 0 }
+    try { Invoke-VphoneGLESSetup $VM; exit 0 }
     catch { $_.Exception.Message; exit 1 }
 }
 elseif ($FixTweaks) {

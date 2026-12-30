@@ -204,7 +204,7 @@ function Show-Phones {
     $f = New-Object Windows.Forms.Form
     $f.Text = 'vphone-windows: phones'; $f.StartPosition = 'CenterScreen'; $f.MinimizeBox = $false; $f.MaximizeBox = $false
     $f.Font = New-Object Drawing.Font('Segoe UI', 10); $f.AutoScaleMode = 'Dpi'
-    $f.ClientSize = New-Object Drawing.Size(840, 320); $f.MinimumSize = New-Object Drawing.Size(560, 260)
+    $f.ClientSize = New-Object Drawing.Size(960, 340); $f.MinimumSize = New-Object Drawing.Size(560, 260)
     $f.Padding = New-Object Windows.Forms.Padding(12)
     $ico = Join-Path $PSScriptRoot 'vphone.ico'
     if (Test-Path -LiteralPath $ico) { $f.Icon = New-Object Drawing.Icon($ico) }
@@ -217,12 +217,13 @@ function Show-Phones {
     $bar.Dock = 'Bottom'; $bar.AutoSize = $true; $bar.Padding = New-Object Windows.Forms.Padding(0, 8, 0, 0)
     $state = @{ folder = $null }
     $button = { param($text) $b = New-Object Windows.Forms.Button; $b.Text = $text; $b.AutoSize = $true; $b }
+    $performance = & $button 'Performance...'
     $start = & $button 'Start'; $make = & $button 'Make a phone...'; $add = & $button 'Add a phone folder...'
     $open = & $button 'Open an exported phone...'; $copy = & $button 'Copy this phone...'; $forget = & $button 'Remove from list'
     $chosen = { if ($list.SelectedItems.Count) { $list.SelectedItems[0] } }
     $buttons = {
         $row = & $chosen
-        $start.Enabled = $copy.Enabled = [bool]($row -and $row.Tag.ok); $forget.Enabled = [bool]$row
+        $start.Enabled = $performance.Enabled = $copy.Enabled = [bool]($row -and $row.Tag.ok); $forget.Enabled = [bool]$row
     }
     $fill = {
         param([string]$select)
@@ -248,6 +249,10 @@ function Show-Phones {
     $go = { $row = & $chosen; if ($row -and $row.Tag.ok) { $state.folder = $row.Tag.folder; $f.Close() } }
     $list.Add_SelectedIndexChanged({ & $buttons })
     $list.Add_ItemActivate({ & $go })
+    $performance.Add_Click({
+        $row = & $chosen
+        if ($row -and $row.Tag.ok) { Show-PhonePerformance $f $row.Tag.folder }
+    })
     $start.Add_Click({ & $go })
     $make.Add_Click({ & $added (Show-MakePhone $f) })
     $add.Add_Click({ & $added (Select-PhoneFolder $f) })
@@ -260,7 +265,7 @@ function Show-Phones {
         Save-Phones @(@(Get-Phones) | Where-Object { $_ -ne $row.Tag.folder })
         & $fill ''
     })
-    $bar.Controls.AddRange(@($start, $make, $copy, $add, $open, $forget))
+    $bar.Controls.AddRange(@($start, $performance, $make, $copy, $add, $open, $forget))
     $two = New-Object Windows.Forms.CheckBox
     $two.Text = 'Two phones at once: each gets half of the fast processor cores from its next start'
     $two.Dock = 'Bottom'; $two.AutoSize = $true; $two.Padding = New-Object Windows.Forms.Padding(4, 8, 0, 0)
@@ -292,7 +297,7 @@ function Show-MakePhone($Owner, $Preset = $null) {
     $f.ClientSize = New-Object Drawing.Size(660, 598); $f.AutoScaleMode = 'Dpi'
     $f.Font = New-Object Drawing.Font('Segoe UI', 10)
     $deviceLabel = New-Object Windows.Forms.Label; $deviceLabel.Text = 'Phone:'; $deviceLabel.SetBounds(12, 15, 60, 24)
-    $device = New-Object Windows.Forms.ComboBox; $device.DropDownStyle = 'DropDownList'; $device.SetBounds(76, 12, 250, 28)
+    $device = New-Object Windows.Forms.ComboBox; $device.DropDownStyle = 'DropDownList'; $device.SetBounds(76, 12, 460, 28)
     $device.AccessibleName = 'Phone'
     foreach ($d in $PhoneDevices) { [void]$device.Items.Add("$($d.Title), $(Get-PhoneSystem $d)") }
     $intro = New-Object Windows.Forms.Label
@@ -310,11 +315,13 @@ function Show-MakePhone($Owner, $Preset = $null) {
     $useWsl.Text = 'Make it in WSL instead (the way before 0.6.0; slower, needs WSL2)'
     $describe = {
         $d = $PhoneDevices[$device.SelectedIndex]
+        $useWsl.Enabled = -not $d.PSObject.Properties['WindowsOnly'] -or -not $d.WindowsOnly
+        if (-not $useWsl.Enabled) { $useWsl.Checked = $false }
         $intro.Text = "$($d.Note) " + $(if ($useWsl.Checked) { "Needs WSL2; no Ubuntu setup needed. The first phone needs 150 GiB free on one drive while it is made. About an hour on the test PC, longer on a slower PC or connection; downloads about $($d.Download) GB of firmware plus tools." }
             else { "Nothing else has to be installed. Downloads about $($d.Download) GB of firmware from Apple once, then takes about $MakeMinutes minutes on the test PC, longer on a slower one. Needs $($MakeRoomGB + [Math]::Ceiling([double]$d.Download)) GiB free while it is made; the phone keeps about 20." })
         if (-not $picked.path) { $destination.Text = Get-NewPhoneFolder $d }
     }
-    $device.Add_SelectedIndexChanged($describe)
+    $device.Add_SelectedIndexChanged({ $picked.path = $false; & $describe })
     $device.SelectedIndex = 0
     $left = Get-Making
     $wanted = if ($Preset -and $Preset.Device) { $Preset.Device } elseif ($left) { $left.Device } else { '' }
@@ -349,7 +356,7 @@ function Show-MakePhone($Owner, $Preset = $null) {
                 $need = if ($there -contains 'vphone-make') { 130 } else { 150 }
             } else {
                 # The firmware an earlier phone left beside this folder is not downloaded again.
-                $kept = Get-Item -Path (Join-Path (Split-Path $destination.Text -Parent) "vphone-make-files\$($PhoneDevices[$device.SelectedIndex].Id)*_Restore.ipsw") -ErrorAction SilentlyContinue
+                $kept = Get-Item -Path (Join-Path (Split-Path $destination.Text -Parent) "vphone-make-files\$(Get-PhoneFirmwarePattern $PhoneDevices[$device.SelectedIndex])") -ErrorAction SilentlyContinue
                 if ($kept) { $need = $MakeRoomGB }
             }
             $result = Get-PcCheck (Get-PcFacts $destination.Text) $need $useWsl.Checked
@@ -358,11 +365,12 @@ function Show-MakePhone($Owner, $Preset = $null) {
         } catch { }
     }
     $way = {
-        $remove.Text = if ($useWsl.Checked) { 'Remove the build environment afterwards (frees about 60 GB)' } else { 'Delete the downloaded firmware afterwards (frees about 14 GB; a second phone would use it again)' }
+        $remove.Text = if ($useWsl.Checked) { 'Remove the build environment afterwards (frees about 60 GB)' } else { 'Delete this firmware download afterwards (keep it to make another phone on this iOS version)' }
         $again.Visible = $useWsl.Checked; if (-not $useWsl.Checked) { $again.Checked = $false }
         & $describe
     }
     & $way
+    $device.Add_SelectedIndexChanged({ & $check })
     $useWsl.Add_CheckedChanged({ & $way; & $check })
     $maker = Join-Path $PSScriptRoot 'vphone-make.ps1'
     $showLog.Add_Click({
@@ -487,6 +495,7 @@ function Show-MakePhone($Owner, $Preset = $null) {
             }
             $job.folder = $null; $job.cancel = $false
             foreach ($c in $start, $device, $browse, $destination, $remove, $useWsl, $again) { $c.Enabled = $true }
+            $useWsl.Enabled = -not $PhoneDevices[$device.SelectedIndex].PSObject.Properties['WindowsOnly']
             # Asked for once: a run that stopped after it goes on from there.
             $again.Checked = $false
         } catch { $progress.Text = $_.Exception.Message }
@@ -805,7 +814,8 @@ try {
 # The OpenGL ES mipmap fix (vphone-glfix.ps1) is made here, once, while the phone is off: in a new
 # phone, in an older phone at its first start with this version, and again after
 # Phone > Fix OpenGL ES mipmaps...
-if (Test-VphoneGLMipmapsWanted $VM) {
+# The bundled mipmap workaround was written for the iOS 27 renderer.
+if ((Get-PhoneInfo $VM).Ios -notlike '26.*' -and (Test-VphoneGLMipmapsWanted $VM)) {
     $fixNote = $null
     if ($Gui) {
         Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -910,6 +920,13 @@ if (-not $fixedSmp -and $threads -lt $Smp) { $Smp = [Math]::Max(2, $threads) }
 # i9-13900H showed the same log). So no more guest CPUs than physical cores either. VPHONE_SMP_CORES=0
 # turns this off.
 if (-not $fixedSmp -and $physical -gt 0 -and $physical -lt $Smp -and $env:VPHONE_SMP_CORES -ne '0') { $Smp = [Math]::Max(2, $physical) }
+# A user-selected limit can lower the allocation but cannot override host or sharing limits.
+$preferences = Get-PhonePerformance $VM
+if (-not $PSBoundParameters.ContainsKey('Mem')) { $Mem = "$($preferences.Ram)G" }
+if (-not $PSBoundParameters.ContainsKey('Smp') -and $preferences.Cpu) {
+    $Smp = [Math]::Min([int]$Smp, [int]$preferences.Cpu)
+}
+$env:VPHONE_CELLULAR_GUEST = "$Mem / $Smp vCPUs"
 # QEMU pins itself to the performance cores as well (os-win32.c); -AllCores must turn that off too.
 if ($AllCores) { $env:VPHONE_CPUS = 'all' }
 # With few performance cores the guest's CPUs fill them. QEMU then keeps only those threads and its

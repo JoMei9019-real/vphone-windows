@@ -17,7 +17,12 @@ GB = 1 << 30; QUIET = 0x08000000   # CREATE_NO_WINDOW
 CDN = 'https://updates.cdn-apple.com/'; CLI_URL = 'https://github.com/Lakr233/vphone-cli/releases/download/%s/VPhone-%s.zip'
 CLOUDOS = dict(name='cloudOS-26.4.ipsw', size=1199454323, sha='c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64',
     url=CDN + 'private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64')
+# Only the maker state uses the profile ID. The guest always sees the hardware model.
+IOS26 = dict(name='iPhone17,3_26.6.2_23G90_Restore.ipsw', size=11254382122, sha='8c730c684c00c0f149d6654cdbbdab29be2ace8dc3a79dac8582f098245aaae1',
+             url=CDN + '2026SummerFCS/29d685ce-f70d-45a0-9823-b1cd115f3927/iPhone17,3_26.6.2_23G90_Restore.ipsw')
 IOS = {
+    'iPhone17,3-26-1x': IOS26,
+    'iPhone17,3-26-2x': IOS26,
     'iPhone17,3': dict(name='iPhone17,3_27.0.1_24A446_Restore.ipsw', size=12343857610, sha='fc87bb9da8c03d0154d87531950f4a170195f6663ee5208653fa7a26bafb9469',
         url=CDN + '2026FallFCS/38dca0ee-bb5d-4132-ad13-62d57bcd6d32/iPhone17,3_27.0.1_24A446_Restore.ipsw'),
     'iPhone19,4': dict(name='iPhone19,4_27.1_24A94425_Restore.ipsw', size=12724731538, sha='58fbfda85615e90221136d55288f64c9f41386510f8cd77feb8c9d20cc0a782e',
@@ -292,7 +297,7 @@ phone = Phone()
 
 # ---- the parts, in order
 def firmware(done):
-    if 'prepare' not in done: fetch(CLOUDOS); fetch(IOS[M.device])
+    if 'prepare' not in done: fetch(CLOUDOS); fetch(M.firmware)
     for item in (ROMS, PARTS, SSHTAR): fetch(item)
     with alone('parts'): resources()
 def resources():
@@ -356,7 +361,7 @@ def bundle(done):
     for f in ('OpenAVB', 'OpenSEP'): shutil.copyfile('%s/resources/%s/%s.bin' % (M.files, f, f), '%s/%s.bin' % (M.vm, f))
 def prepare(done):
     for t in glob.glob(glob.escape(M.vm) + '/*_Restore') + [M.vm + '/FirmwareOriginals']: remove(t)
-    cli('fw', 'prepare', '-p', M.files + '/resources', '-l', M.lib, M.name, '-i', M.files + '/' + IOS[M.device]['name'], '-c', M.files + '/' + CLOUDOS['name'], '--gpu-driver-bundle', M.files + '/' + DRIVER, log='prepare.log')
+    cli('fw', 'prepare', '-p', M.files + '/resources', '-l', M.lib, M.name, '-i', M.files + '/' + M.firmware['name'], '-c', M.files + '/' + CLOUDOS['name'], '--gpu-driver-bundle', M.files + '/' + DRIVER, log='prepare.log')
 GLES = 'kernel-cfw-paravirt_gles_renderer'   # it keeps the SSH ramdisk off USB: the phone gets it at its first start (create-vm.sh, defer_gles)
 def patch(done):
     cli('fw', 'set-patches', '-l', M.lib, M.name, '--block', GLES, log='patches.log'); write(M.vm + '/.opengles-pending', b''); cli('fw', 'patch', '-l', M.lib, M.name, log='patch.log')
@@ -515,7 +520,8 @@ def finish(done):
     # The firmware it was made from, 13 GB, is of no use to it; its folder's name says which iOS this is.
     full_mode(); t = tree(); keep = {f: read(t + '/' + f) for f in ('BuildManifest.plist', 'Restore.plist')}; remove(t); os.makedirs(t)
     for f, b in keep.items(): write(t + '/' + f, b)
-    remove(M.vm + '/FirmwareOriginals'); write(M.vm + '/.gles-mipmap-pending', b'')
+    remove(M.vm + '/FirmwareOriginals')
+    if M.firmware is not IOS26: write(M.vm + '/.gles-mipmap-pending', b'')
 def move(done):
     """Up into the folder the user chose; config.plist last, so that a half moved phone is no phone."""
     for n in sorted(os.listdir(M.vm), key=lambda n: n == 'config.plist'):
@@ -530,8 +536,17 @@ def watch_cancel(path):
     while True:
         time.sleep(1)
         if os.path.exists(path): say('cancelled'); os._exit(3)   # the job takes the programs along
+def profile(device, scale):
+    firmware = IOS[device]
+    if firmware is IOS26:
+        expected = 1 if device.endswith('-1x') else 2
+        if scale is not None and scale != expected:
+            raise Failed('Display scale does not match the selected iOS 26 profile.')
+        return 'iPhone17,3', firmware, expected
+    return device, firmware, 2 if scale is None else scale
+
 def main():
-    a = argparse.ArgumentParser(); a.add_argument('--dest', required=True); a.add_argument('--files'); a.add_argument('--device', default='iPhone17,3', choices=list(IOS)); a.add_argument('--scale', type=int, default=2)
+    a = argparse.ArgumentParser(); a.add_argument('--dest', required=True); a.add_argument('--files'); a.add_argument('--device', default='iPhone17,3', choices=list(IOS)); a.add_argument('--scale', type=int, choices=[1, 2, 3])
     a.add_argument('--qemu', required=True); a.add_argument('--share', required=True); a.add_argument('--smp', type=int, default=8); a.add_argument('--affinity', type=int, default=0); a.add_argument('--log')
     a.add_argument('--remove-files', action='store_true', help='delete the downloads when the phone is made'); a.add_argument('--stop-after', help='for tests: end after this part'); o = a.parse_args()
     sys.stdout.reconfigure(encoding='utf-8', errors='replace', newline='\n')
@@ -540,7 +555,10 @@ def main():
     slash = lambda p: os.path.abspath(p).replace('\\', '/').rstrip('/')
     k32.SetThreadExecutionState(0x80000001)   # the PC does not go to sleep meanwhile; the screen may
     M.job = new_job(k32.GetCurrentProcess()); M.dest = slash(o.dest); M.files = slash(o.files) if o.files else os.path.dirname(M.dest) + '/vphone-make-files'
-    M.device, M.scale, M.smp, M.affinity, M.qemu, M.share = o.device, o.scale, o.smp, o.affinity, slash(o.qemu), slash(o.share)
+    M.device, M.firmware, M.scale = profile(o.device, o.scale)
+    if os.path.exists(M.dest + '/config.plist'):
+        raise Failed('This folder already holds a phone. Choose an empty folder.')
+    M.smp, M.affinity, M.qemu, M.share = o.smp, o.affinity, slash(o.qemu), slash(o.share)
     M.lib = M.dest + '/.make'; M.name = 'phone'; M.vm = M.lib + '/phone'; M.run = M.lib + '/run'; M.bin = os.path.dirname(H) + '/bin'; M.cli = M.bin + '/vphone-cli.exe'; M.vssh = M.bin + '/vssh.exe'
     M.ecid = lambda: read(M.vm + '/ecid').decode().strip(); M.rpc, M.mux, M.ssh = free_port(3241), free_port(27015), free_port(2222); scale = os.environ.get('VPHONE_RESTORE_TIMEOUT_SCALE', '')
     for d in (M.run, M.files): os.makedirs(d, exist_ok=True)
@@ -551,7 +569,11 @@ def main():
         VPHONE_RESTORE_TIMEOUT_SCALE=scale if re.fullmatch(r'[1-9]\d?|100', scale) else '10',   # issue 58: a slow PC needs more than ten times a real device's time
         VPHONE_TARGET_PAGE_BITS='14', VPHONE_TLB_RANGE_PAGES='1', VPHONE_XPAGE_LINKS='1', VPHONE_RET_PREFETCH='2', VPHONE_LONG_TB='3', QEMU_TLB_UNSYNCED='2', VPHONE_XHCI_NONREMOVABLE='0x1fe')
     state = M.lib + '/state.json'; s = {'device': o.device, 'done': [], 'changing': False}
-    with contextlib.suppress(OSError, ValueError): s = json.loads(read(state))
+    if os.path.exists(state):
+        try: s = json.loads(read(state))
+        except (OSError, ValueError): raise Failed('Cannot read the unfinished build state. Choose a new empty folder.')
+    if os.path.exists(M.dest + '/Disk.img') and 'finish' not in s['done']:
+        raise Failed('A disk already exists here. Choose another folder.')
     if s['device'] != o.device: raise Failed('This folder holds an unfinished %s. Choose another folder, or go on with that one.' % s['device'])
     def save(): write(state + '.new', json.dumps(s).encode()); os.replace(state + '.new', state)
     # What a stop leaves half done: a part patched tree, and a disk that the helper system was changing.
@@ -571,7 +593,7 @@ def main():
         if key != 'move': line('==>   %s took %d min %d s' % (key, t // 60, t % 60))
         if key == o.stop_after: return 0
     if o.remove_files:
-        for n in [b + x['name'] + e for x in (CLOUDOS, *IOS.values(), ROMS, PARTS, SSHTAR) for b, e in (('', ''), ('', '.ok'), ('', '.part'), ('.lock-', ''))] + ['resources', DRIVER, '.lock-parts']:
+        for n in [b + x['name'] + e for x in (CLOUDOS, M.firmware, ROMS, PARTS, SSHTAR) for b, e in (('', ''), ('', '.ok'), ('', '.part'), ('.lock-', ''))] + ['resources', DRIVER, '.lock-parts']:
             with contextlib.suppress(OSError): remove(M.files + '/' + n)
         with contextlib.suppress(OSError): os.rmdir(M.files)
     try: remove(M.lib)

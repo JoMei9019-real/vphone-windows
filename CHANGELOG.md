@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Cellular beta 2 (Windows)
+
+- Keep Beta 1 phones when updating. A small updater requires the previous
+  Cellular installation. The full installer also works for new installs.
+- Make a separate iPhone 16 with iOS 26.6.2 at 430 x 932 or 860 x 1864
+  with the Windows maker. Both profiles use the existing simulated SIM panel.
+  The iOS 27 phone and its cached download can stay in place.
+- Choose guest RAM and a CPU limit in Phones > Performance... or Phone >
+  Performance... for the next start. Default settings stay unchanged.
+- See the last OpenGL ES setup result in Help > OpenGL ES status... and
+  the diagnostic ZIP. Retry a short read once without replaying writes.
+- Native Windows boot, iOS 26 cellular UI and performance are unverified.
+
 ### Cellular beta 1 (Windows)
 
 - Phone > Cellular... edits two simulated lines with a Vodafone.de preset,

@@ -1,10 +1,14 @@
 # The phones this app can make, and what a phone folder holds. Used by the launcher, the maker and
-# the window. Id is Apple's model, Name is the folder the maker uses in WSL. System is what Apple
+# the window. Id selects a maker profile, Name is the folder the maker uses in WSL. System is what Apple
 # calls its system where that is not iOS. FirstPage $false keeps a model off the first page's
 # one-click buttons: it is offered in the Make a phone window only.
 $PhoneDevices = @(
     [pscustomobject]@{ Id = 'iPhone17,3'; Title = 'iPhone 16'; Ios = '27.0.1'; Scale = 2; Name = 'ios27'; Download = '13.5'; Foldable = $false
         Note = 'The phone this project is tested with.' }
+    [pscustomobject]@{ Id = 'iPhone17,3-26-1x'; Title = 'iPhone 16 (Performance)'; Ios = '26.6.2'; Scale = 1; Name = 'ios26-1x'; Download = '12.5'; Foldable = $false
+        FirstPage = $false; WindowsOnly = $true; Note = 'Experimental. 430 x 932, fewer pixels. Makes a separate phone.' }
+    [pscustomobject]@{ Id = 'iPhone17,3-26-2x'; Title = 'iPhone 16 (2x)'; Ios = '26.6.2'; Scale = 2; Name = 'ios26-2x'; Download = '12.5'; Foldable = $false
+        FirstPage = $false; WindowsOnly = $true; Note = 'Experimental. 860 x 1864, sharper text. Makes a separate phone.' }
     [pscustomobject]@{ Id = 'iPhone19,4'; Title = 'iPhone Duo'; Ios = '27.1'; Scale = 3; Name = 'iphone-duo'; Download = '14'; Foldable = $true
         Note = 'Folds. Draws almost twice as many pixels, so it needs more of the graphics card.' }
     [pscustomobject]@{ Id = 'iPad16,1'; Title = 'iPad mini'; System = 'iPadOS'; Ios = '27.0.1'; Scale = 2; Name = 'ipad-mini'; Download = '13'; Foldable = $false
@@ -37,6 +41,12 @@ function Get-PhoneSystem($Model) {
     "$name $($Model.Ios)"
 }
 
+# Both display profiles share a download, but a different OS must never count as cached.
+function Get-PhoneFirmwarePattern($Model) {
+    $product = ($Model.Id -split '-')[0]
+    "$($product)*_$($Model.Ios)_*_Restore.ipsw"
+}
+
 function Get-PhoneInfo([string]$Folder) {
     $id = Get-PlistText (Join-Path $Folder 'config.plist') 'guestProductType'
     if (-not $id) { $id = 'iPhone17,3' }
@@ -50,6 +60,15 @@ function Get-PhoneInfo([string]$Folder) {
         }
     } catch { }
     if (-not $ios -and $known) { $ios = $known.Ios }
+    if ($id -eq 'iPhone17,3' -and $ios -eq '26.6.2') {
+        try {
+            $res = [IO.File]::ReadAllText((Join-Path $Folder 'gfx-res')).Trim()
+            if ($res -in '430x932','860x1864') {
+                $scale = if ($res -eq '430x932') { 1 } else { 2 }
+                $known = $PhoneDevices | Where-Object { $_.Id -eq "$id-26-$($scale)x" }
+            }
+        } catch { }
+    }
     [pscustomobject]@{
         Folder = $Folder; Id = $id; Ios = $ios
         Title = $(if ($known) { $known.Title } else { $id })
@@ -203,6 +222,87 @@ function Get-FolderKey([string]$Folder) {
     if (-not $Folder) { return '' }
     try { $Folder = [IO.Path]::GetFullPath($Folder) } catch { }
     $Folder.Replace([char]92, [char]47).TrimEnd('/').ToLowerInvariant()
+}
+
+# Per-PC, per-phone preferences. No guest files are needed to change them or undo them.
+function Get-PerformancePath([string]$Folder) {
+    if (-not $Folder) { throw 'Choose a phone first.' }
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $key = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes((Get-FolderKey $Folder)))).Replace('-', '') }
+    finally { $hash.Dispose() }
+    Join-Path (Split-Path $RunningFolder -Parent) "performance/$key.json"
+}
+
+function Get-PhonePerformance([string]$Folder) {
+    $values = [pscustomobject]@{ Ram = 8; Cpu = 0 }
+    try {
+        $path = Get-PerformancePath $Folder
+        if ([IO.File]::Exists($path)) {
+            $saved = [IO.File]::ReadAllText($path) | ConvertFrom-Json -ErrorAction Stop
+            if ($saved.Ram -in 6,8 -and $saved.Cpu -in 0,4,6,8) {
+                $values = [pscustomobject]@{ Ram = [int]$saved.Ram; Cpu = [int]$saved.Cpu }
+            }
+        }
+    } catch { }
+    return $values
+}
+
+function Set-PhonePerformance([string]$Folder, [ValidateSet(6,8)][int]$Ram, [ValidateSet(0,4,6,8)][int]$Cpu) {
+    $path = Get-PerformancePath $Folder
+    if ($Ram -eq 8 -and $Cpu -eq 0) {
+        if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }
+        return
+    }
+    [void][IO.Directory]::CreateDirectory((Split-Path $path -Parent))
+    $temp = $path + '.' + [Guid]::NewGuid().ToString('N')
+    try {
+        [IO.File]::WriteAllText($temp, (@{ Ram = $Ram; Cpu = $Cpu } | ConvertTo-Json -Compress))
+        if ([IO.File]::Exists($path)) { [IO.File]::Replace($temp, $path, [System.Management.Automation.Language.NullString]::Value) }
+        else { [IO.File]::Move($temp, $path) }
+    } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
+}
+
+function Show-PhonePerformance($Owner, [string]$Folder) {
+    $current = Get-PhonePerformance $Folder
+    $dialog = New-Object Windows.Forms.Form
+    try {
+        $dialog.Text = 'Performance'
+        $dialog.StartPosition = 'CenterParent'; $dialog.ShowInTaskbar = $false
+        $dialog.FormBorderStyle = 'FixedDialog'; $dialog.MinimizeBox = $false; $dialog.MaximizeBox = $false
+        $dialog.Font = New-Object Drawing.Font('Segoe UI', 10)
+        $dialog.AutoScaleDimensions = New-Object Drawing.SizeF(96,96)
+        $dialog.AutoScaleMode = 'Dpi'; $dialog.ClientSize = New-Object Drawing.Size(468,286)
+        $summary = New-Object Windows.Forms.Label
+        $summary.SetBounds(16,14,438,48)
+        $info = Get-PhoneInfo $Folder
+        $summary.Text = "$($info.Title)   $($info.Ios)`r`nThese settings apply the next time you start this phone."
+        $ramTitle = New-Object Windows.Forms.Label; $ramTitle.Text = 'Guest memory'; $ramTitle.SetBounds(16,72,155,26)
+        $ramBox = New-Object Windows.Forms.ComboBox; $ramBox.DropDownStyle = 'DropDownList'
+        $ramBox.SetBounds(176,68,272,30); $ramBox.AccessibleName = $ramTitle.Text
+        $ramBox.Items.AddRange(@('8 GB (default)', '6 GB (experimental)'))
+        $ramBox.SelectedIndex = [int]($current.Ram -eq 6)
+        $cpuTitle = New-Object Windows.Forms.Label; $cpuTitle.Text = 'Virtual CPU limit'; $cpuTitle.SetBounds(16,112,155,26)
+        $cpuBox = New-Object Windows.Forms.ComboBox; $cpuBox.DropDownStyle = 'DropDownList'
+        $cpuBox.SetBounds(176,108,272,30); $cpuBox.AccessibleName = $cpuTitle.Text
+        $cpuBox.Items.AddRange(@('Automatic (default)', '4', '6', '8'))
+        $cpuBox.SelectedIndex = @(0,4,6,8).IndexOf($current.Cpu)
+        $note = New-Object Windows.Forms.Label; $note.SetBounds(16,149,435,76)
+        $note.Text = 'On a 16 GB PC, try 6 GB and 6 virtual CPUs to leave room for Windows. If iOS is less stable, open Phones > Performance and restore the defaults. Display size is set at creation.'
+        $reset = New-Object Windows.Forms.Button; $reset.SetBounds(16,235,150,34); $reset.Text = 'Restore defaults'
+        $reset.Add_Click({ $ramBox.SelectedIndex = 0; $cpuBox.SelectedIndex = 0 })
+        $cancel = New-Object Windows.Forms.Button; $cancel.SetBounds(245,235,94,34)
+        $cancel.Text = 'Cancel'; $cancel.DialogResult = 'Cancel'; $dialog.CancelButton = $cancel
+        $save = New-Object Windows.Forms.Button; $save.SetBounds(350,235,98,34)
+        $save.Text = 'Save'; $dialog.AcceptButton = $save
+        $save.Add_Click({
+            try {
+                Set-PhonePerformance $Folder @(8,6)[$ramBox.SelectedIndex] @(0,4,6,8)[$cpuBox.SelectedIndex]
+                $dialog.DialogResult = 'OK'
+            } catch { [void][Windows.Forms.MessageBox]::Show($dialog, $_.Exception.Message, 'Cannot save performance settings', 'OK', 'Error') }
+        })
+        $dialog.Controls.AddRange(@($summary, $ramTitle, $ramBox, $cpuTitle, $cpuBox, $note, $reset, $cancel, $save))
+        [void]$dialog.ShowDialog($Owner)
+    } finally { $dialog.Dispose() }
 }
 
 # What the launcher wrote about a phone when it started it, one file per emulator process: the window's

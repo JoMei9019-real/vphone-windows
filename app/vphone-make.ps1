@@ -28,6 +28,9 @@ if (-not $model) { throw "Unknown device: $Device. Known: $(($PhoneDevices | For
 # wsl.exe does not understand a quoted distribution name.
 if ($Distro -and $Distro -notmatch '^[A-Za-z0-9._-]+$') { throw "Unexpected WSL distribution name: $Distro" }
 if ($Distro -or $WslFolder -or $Tools -or $Build -or $RemoveDistro -or $Reinstall) { $Wsl = $true }
+if ($Wsl -and $model.PSObject.Properties['WindowsOnly'] -and $model.WindowsOnly) {
+    throw 'Choose the native Windows maker for iOS 26.6.2.'
+}
 $ownDistro = -not $Distro
 if ($ownDistro) { $Distro = 'vphone-make' }
 $wslDistro = @('-d', $Distro)
@@ -252,6 +255,9 @@ function Invoke-WindowsMaker {
     # Programs inside still stop at 260 characters; the longest name below the folder has about 140.
     if ($Destination.Length -gt 110) { throw 'The path of the folder is too long. Choose one of at most 110 characters.' }
     $work = Join-Path $Destination '.make'
+    if (Test-Path -LiteralPath (Join-Path $Destination 'config.plist')) {
+        throw 'This folder already holds a phone. Choose an empty folder to keep both phones.'
+    }
     $begun = Test-Path -LiteralPath (Join-Path $work 'state.json')
     if (-not $begun -and (Test-Path -LiteralPath $Destination) -and (Get-ChildItem -LiteralPath $Destination -Force | Where-Object { $_.Name -ne '.make' } | Select-Object -First 1)) {
         if (Test-PhoneFolder $Destination) { throw "The folder already holds a phone ($((Get-PhoneInfo $Destination).Title)). Choose an empty folder for the new one." }
@@ -264,7 +270,7 @@ function Invoke-WindowsMaker {
     $have = { param($folder) if (Test-Path -LiteralPath $folder) { [double](Get-ChildItem -LiteralPath $folder -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'Disk.img', 'system.img' } | Measure-Object Length -Sum).Sum } else { 0.0 } }
     $firmware = [double]$model.Download * 1e9
     # Whole, or as far as an earlier run came.
-    foreach ($file in @(Get-Item -Path (Join-Path $Files 'cloudOS-*.ipsw*'), (Join-Path $Files "$($model.Id)*.ipsw*") -ErrorAction SilentlyContinue)) { $firmware -= $file.Length }
+    foreach ($file in @(Get-Item -Path (Join-Path $Files 'cloudOS-*.ipsw*'), (Join-Path $Files "$(Get-PhoneFirmwarePattern $model)*") -ErrorAction SilentlyContinue)) { $firmware -= $file.Length }
     if ($firmware -lt 0) { $firmware = 0 }
     $needs[[IO.Path]::GetPathRoot($Files)] = $firmware
     $needs[[IO.Path]::GetPathRoot($Destination)] += [Math]::Max(10GB, $MakeRoomGB * 1GB - (& $have $work))
