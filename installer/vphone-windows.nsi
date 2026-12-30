@@ -6,7 +6,7 @@
 
 Unicode true
 SetCompressor /SOLID lzma
-SetCompressorDictSize 64
+SetCompressorDictSize 32
 RequestExecutionLevel user
 
 !ifndef VERSION
@@ -19,12 +19,12 @@ RequestExecutionLevel user
   !define OUT "..\dist\vphone-windows-${VERSION}-setup.exe"
 !endif
 
-!define APP "vphone-windows"
+!define APP "vphone-cellular"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP}"
 !define PS "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
 !define PSARGS "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File"
 
-Name "${APP} ${VERSION}"
+Name "${APP} ${VERSION} Beta 1"
 OutFile "${OUT}"
 InstallDir "$LOCALAPPDATA\Programs\${APP}"
 InstallDirRegKey HKCU "Software\${APP}" "InstallDir"
@@ -39,34 +39,29 @@ VIAddVersionKey "LegalCopyright" "MIT (launcher); QEMU and bundled libraries und
 !define MUI_ICON "..\app\vphone.ico"
 !define MUI_UNICON "..\app\vphone.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "This installs the vphone-windows emulator: a QEMU build, the libraries it needs, and the launcher.$\r$\n$\r$\nIt does NOT include iOS. You make the phone image yourself from firmware Apple publishes (see the README), and point vphone-windows at that folder the first time you start it.$\r$\n$\r$\nThis is an early version. It works, and it is slow."
+!define MUI_WELCOMEPAGE_TEXT "Cellular Beta 1 is an independent build. Make a new iPhone with the Windows maker. After boot, use Phone > Cellular... to set a simulated carrier. No real calls or SIM are involved.$\r$\n$\r$\nThis installs the vphone-windows emulator: a QEMU build, the libraries it needs, and the launcher.$\r$\n$\r$\nIt does NOT include iOS. You make the phone image yourself from firmware Apple publishes (see the README), and point vphone-windows at that folder the first time you start it.$\r$\n$\r$\nThis is an early version. It works, and it is slow."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "notice.txt"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\README.txt"
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "Open the README (how to make the phone image)"
+!define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\CELLULAR.txt"
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Read the Cellular quick start"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
 Section "Install"
-  ; A folder that holds other files and is not ours (for example D:\Tools, or a checkout of the
-  ; sources) gets a subfolder: the clean-up below and the uninstaller remove bin, share, licenses
-  ; and docs, and must not touch the user's own. Ours: it has uninstall.exe, it is where the last
-  ; install went, or it holds files only we put there. The uninstallers of 0.5.8 and earlier left
-  ; wsl-tools.txt and the transfer scripts behind without uninstall.exe.
-  IfFileExists "$INSTDIR\uninstall.exe" ours 0
-  IfFileExists "$INSTDIR\vphone.ps1" ours 0
-  IfFileExists "$INSTDIR\wsl-tools.txt" ours 0
-  IfFileExists "$INSTDIR\vphone-transfer.ps1" ours 0
-  ReadRegStr $1 HKCU "Software\${APP}" "InstallDir"
-  StrCmp $1 "$INSTDIR" ours 0
+  ; This is a separate build. Never clean a standard vphone installation.
+  IfFileExists "$INSTDIR\vphone-cellular.ps1" ours 0
   ${DirState} "$INSTDIR" $0
   StrCmp $0 "1" 0 ours
   StrCpy $INSTDIR "$INSTDIR\${APP}"
-  MessageBox MB_OK|MB_ICONINFORMATION "The folder you chose already holds other files. vphone-windows goes into a folder of its own inside it:$\r$\n$\r$\n$INSTDIR" /SD IDOK
+  IfFileExists "$INSTDIR\vphone-cellular.ps1" ours 0
+  ${DirState} "$INSTDIR" $0
+  StrCmp $0 "1" 0 ours
+  MessageBox MB_OK|MB_ICONSTOP "Choose an empty directory for the Cellular beta." /SD IDOK
+  Abort
   ours:
   SetOutPath "$INSTDIR"
   ; Clear the parts an older version may have left different files in.
@@ -90,7 +85,7 @@ Section "Install"
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "${APP}"
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\vphone.ico"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNKEY}" "Publisher" "AtomSprout"
+  WriteRegStr HKCU "${UNKEY}" "Publisher" "Cellular beta (independent build)"
   WriteRegStr HKCU "${UNKEY}" "URLInfoAbout" "https://atomsprout.com/vphone-windows/"
   WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
@@ -116,6 +111,8 @@ Section "Uninstall"
   Delete "$INSTDIR\vphone-transfer-ui.ps1"
   Delete "$INSTDIR\vphone-glfix.ps1"
   Delete "$INSTDIR\vphone-ctl.ps1"
+  Delete "$INSTDIR\vphone-cellular.ps1"
+  Delete "$INSTDIR\CELLULAR.txt"
   Delete "$INSTDIR\vphone-window-control.cs"
   Delete "$INSTDIR\controls\Thumb stick and buttons.txt"
   Delete "$INSTDIR\controls\Drive.txt"

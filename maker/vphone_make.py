@@ -27,7 +27,7 @@ IOS = {
 }
 # The boot ROMs come from one release of vphone-cli and the parts put inside the phone from a later one, as in WSL.
 ROMS = dict(name='VPhone-2.17.1.zip', size=43422675, sha='3aa6b4e97278b2fa4d0cede80569f135316310d69daf75ecd5a4ccfdd0b317e9', url=CLI_URL % ('2.17.1', '2.17.1'))
-PARTS = dict(name='VPhone-2.20.0.zip', size=47419154, sha='ba906cc7c3cc2aa1527a3102e06ea8a9f5251b356f64230cba15dd33c8f7419f', url=CLI_URL % ('2.20.0', '2.20.0'))
+PARTS = dict(name='VPhone-3.5.1.zip', size=60832708, sha='029fb616cb108937776e3d70a2a2d2c5540d463aff7cba7eed86b78272ae6368', url=CLI_URL % ('3.5.1', '3.5.1'))
 SSHTAR = dict(name='ssh.tar.gz', size=11689859, sha='ddfa230acd2789c7e61ddb0d2ec3df9a6c741f2ddcab58fc1a826d278be1d74d',
     url='https://github.com/verygenericname/sshtars/raw/9f9551a14a268148d920370635e9c1bce33bf49c/ssh.tar.gz')
 DRIVER = 'AppleParavirtGPUMetalIOGPUFamily.bundle'
@@ -306,7 +306,7 @@ def resources():
                 n = i.filename[len(inside):] if i.filename.startswith(inside) else ''
                 if not n.startswith(wants) or i.is_dir() or '..' in n.split('/'): continue
                 os.makedirs(os.path.dirname(new + '/' + n), exist_ok=True); write(new + '/' + n, z.read(i))
-    for f in ('OpenAVB/OpenAVB.bin', 'OpenSEP/OpenSEP.bin', 'guest-resources/vphoned', 'guest-resources/launchdhook-vphone.dylib', 'guest-resources/SystemHook-vphone.dylib'):
+    for f in ('OpenAVB/OpenAVB.bin', 'OpenSEP/OpenSEP.bin', 'guest-resources/vphoned', 'guest-resources/launchdhook-vphone.dylib', 'guest-resources/SystemHook-vphone.dylib', 'guest-resources/libvphonecellular.dylib'):
         if not os.path.exists(new + '/' + f): raise Failed("vphone-cli's release package has no " + f)
     write(new + '/.whole', want); os.replace(new, res)
 def aea_key(p):
@@ -452,6 +452,24 @@ def start_ramdisk(img):
         if p.poll() is not None and re.search(b'Unable to (send|upload)', read(log)): line(tail(log)); raise Again('sending the helper system to the phone failed')
         if phone.silent(): raise Again('the helper system did not answer on USB')
     line(tail(M.run + '/serial.log')); raise Again('the helper system did not answer in 30 minutes')
+def install_cellular():
+    """Stage the upstream simulation provider on the new VM's mounted system volume.
+
+    The native 0.6.1 installer has an explicit component list from before
+    cellular support. Use the same guest path and mode as VPhone 3.5.1.
+    This is only called by the new-phone maker with its own local guest.
+    """
+    provider = read(M.files + '/resources/guest-resources/libvphonecellular.dylib')
+    if hashlib.sha256(provider).hexdigest() != 'ce11b02f002b83bfef1bcbc396887e69818c0a643f58e6f8cbc2c08c71fe4ba3':
+        raise Failed('Unexpected cellular component. Check the VPhone 3.5.1 download.')
+    progress('Installing the simulated SIM provider in the new phone.')
+    dest = '/mnt1/usr/lib/libvphonecellular.dylib'
+    ssh('test -d /mnt1/System/Library && cat > {0}.new && chmod 755 {0}.new'.format(dest), data=provider)
+    check = ssh_raw('cat ' + dest + '.new')
+    if check.returncode or check.stdout != provider:
+        raise Failed('Could not verify the cellular component inside the new phone.')
+    ssh('mv -f {0}.new {0}'.format(dest))
+
 def set_up(done):
     """iOS's system images into the phone and the changes that make it usable, from a helper system (the SSH ramdisk)."""
     py('tools/nvram-autoboot.py', M.vm + '/nvram.bin', '--auto-boot', 'false'); full_mode(); ssh_mode(); progress('Laying the system images on a virtual disk.'); img, start, size = system_images()
@@ -473,7 +491,9 @@ def set_up(done):
     d = re.findall(r'transfer:(/dev/rdisk\ds3)', ssh('for d in 0 1 2 3 4 5 6 7 8 9; do [ -e /dev/rdisk${d}s3 ] && dd if=/dev/rdisk${d}s3 bs=4096 count=1 2>/dev/null | grep -q %s && echo transfer:/dev/rdisk${d}s3; done; true' % mark))
     if not d: say('no transfer disk: large changes go over USB')
     progress('Changing iOS for the emulator.'); os.makedirs(M.run + '/tmp', exist_ok=True)
+    install_cellular()
     cli('cfw', 'install', '-l', M.lib, M.name, '--work-parent', M.run + '/tmp', '--keep-artifacts', log='cfw.log', VPHONE_CRYPTEX_OS_MOUNT=M.run + '/os', VPHONE_TRANSFER_DISK='%s|%d|%d|%s' % (img, start, size, d[0]) if d else '')
+    ssh('test -r /mnt1/usr/lib/libvphonecellular.dylib')
     launch_images(); ssh('sync; /sbin/umount /mnt2; /sbin/umount /mnt6; /sbin/umount /mnt1; sync', check=False); phone.down()
 def launch_images():
     """Leaves the launch images of all system apps out of the first start; a failure here only makes that start longer."""

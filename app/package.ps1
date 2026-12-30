@@ -110,12 +110,13 @@ try {
     # qemu-xhci, USB HID/hub, gfx-mmio and vsock devices request no other ROMs.
     # This is deliberately scoped to the launcher, not arbitrary -Extra devices.
     Copy-Item -LiteralPath (Join-Path $bios 'efi-virtio.rom') -Destination (Join-Path $Out 'share')
-    foreach ($name in 'vphone.cmd', 'vphone.ps1', 'vphone-make.ps1', 'vphone-devices.ps1', 'vphone-glfix.ps1', 'wsl-tools.txt', 'vphone-transfer.ps1', 'vphone-transfer-ui.ps1', 'vphone-ctl.ps1', 'vphone-window-control.cs', 'vphoned.py', 'vphone.ico', 'VERSION') {
+    foreach ($name in 'vphone.cmd', 'vphone.ps1', 'vphone-make.ps1', 'vphone-devices.ps1', 'vphone-glfix.ps1', 'wsl-tools.txt', 'vphone-transfer.ps1', 'vphone-transfer-ui.ps1', 'vphone-ctl.ps1', 'vphone-cellular.ps1', 'vphone-window-control.cs', 'vphoned.py', 'vphone.ico', 'VERSION') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $Out
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'controls') -Destination $Out -Recurse
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'frames') -Destination $Out -Recurse
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $Out
+    Copy-Item -LiteralPath (Join-Path $repo 'CELLULAR.txt') -Destination $Out
     # Preserve docs/ paths referenced by LICENSE and README, with a licence copy too.
     $notices = @(Get-ChildItem -LiteralPath (Join-Path $repo 'docs') -Recurse -File |
         Where-Object { $_.Name -match '(?i)licen[cs]|copying|notice' })

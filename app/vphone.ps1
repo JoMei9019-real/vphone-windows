@@ -44,7 +44,7 @@ function Show-Note([string]$Text, [string]$Icon = 'Information') {
 function Get-NewPhoneFolder($Device) {
     $name = if ($Device.Name -eq 'ios27') { 'phone' } else { $Device.Name }
     for ($i = 1; $i -lt 100; $i++) {
-        $path = Join-Path $env:LOCALAPPDATA ("vphone-windows\$name" + $(if ($i -gt 1) { "-$i" }))
+        $path = Join-Path $env:LOCALAPPDATA ("vphone-cellular\$name" + $(if ($i -gt 1) { "-$i" }))
         if (-not (Test-Path -LiteralPath $path)) { return $path }
         if (Test-Path -LiteralPath (Join-Path $path '.vphone-copy-done')) { continue }
         if ((Test-Path -LiteralPath (Join-Path $path '.vphone-copy-started')) -or -not (Get-ChildItem -LiteralPath $path -Force | Select-Object -First 1)) { return $path }
@@ -81,10 +81,10 @@ function Import-Phone($Owner) {
 }
 # The phones this copy knows: one folder per line. The last one used is in vm-folder.txt, which
 # versions before 0.5.3 had alone.
-$phonesFile = Join-Path $env:APPDATA 'vphone-windows\phones.txt'
-$savedFile = Join-Path $env:APPDATA 'vphone-windows\vm-folder.txt'
+$phonesFile = Join-Path $env:APPDATA 'vphone-cellular\phones.txt'
+$savedFile = Join-Path $env:APPDATA 'vphone-cellular\vm-folder.txt'
 # Exists while "Two phones at once" in the list of phones is ticked.
-$twoFile = Join-Path $env:APPDATA 'vphone-windows\two-phones.txt'
+$twoFile = Join-Path $env:APPDATA 'vphone-cellular\two-phones.txt'
 # Ask where a copy of this phone goes, and make it. Returns its folder, or nothing.
 function Copy-Phone($Owner, [string]$Folder) {
     if (Test-PhoneDiskOpen $Folder) {
@@ -182,7 +182,7 @@ function Add-Phone([string]$Folder) {
 }
 # A creation that was started and has not finished: its folder and model, kept so that the next
 # window can go on with it. Nothing when there is none, or when its folder became a phone.
-$makingFile = Join-Path $env:APPDATA 'vphone-windows\making.txt'
+$makingFile = Join-Path $env:APPDATA 'vphone-cellular\making.txt'
 function Get-Making {
     if (-not (Test-Path -LiteralPath $makingFile)) { return }
     $lines = @(Get-Content -LiteralPath $makingFile -Encoding UTF8)

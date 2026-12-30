@@ -24,6 +24,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'vphone-transfer-ui.ps1')
 . (Join-Path $PSScriptRoot 'vphone-devices.ps1')
+. (Join-Path $PSScriptRoot 'vphone-cellular.ps1')
 
 function Format-VphonedError([string]$Message) {
     if ($Message -match 'force_required') {
@@ -989,7 +990,7 @@ namespace VPhone {
     $st.foldable = [bool]($info -and $info.Foldable); $st.open = $false; $st.recovery = $false; $st.switch = $false; $st.restart = $false; $st.endSession = $null
     $frameNames = @('Black', 'Red', 'Pink', 'Teal', 'Ultramarine', 'White')
     $frameDir = Join-Path $PSScriptRoot 'frames\iphone-16'
-    $settingsFile = Join-Path $env:APPDATA 'vphone-windows\window.json'
+    $settingsFile = Join-Path $env:APPDATA 'vphone-cellular\window.json'
     $choice = $null
     try { if (Test-Path -LiteralPath $settingsFile) { $choice = Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json } } catch {}
     $st.color = if ($choice -and $frameNames -contains $choice.color) { [string]$choice.color } else { 'Black' }
@@ -1079,10 +1080,10 @@ namespace VPhone {
         }
         $newer = $false
         try { $newer = $latest -and $version -and ([version]$latest -gt [version]$version) } catch {}
-        if ($newer) { $news.Text = "Version $latest is available"; & $showNews }
+        if ($newer) { $news.Text = "Upstream $latest is available (without Cellular)"; & $showNews }
         if ($st.asked) {
-            $text = if ($newer) { "Version $latest is available. You have $version.`n`nOpen the download page?" }
-                    elseif ($latest) { "You have the latest version ($version)." }
+            $text = if ($newer) { "Upstream $latest is available (without Cellular). You have $version.`n`nOpen the download page?" }
+                    elseif ($latest) { "Upstream base version: $version. This is the Cellular beta." }
                     else { 'Could not reach GitHub to check.' }
             if ($newer) {
                 if ([Windows.Forms.MessageBox]::Show($f, $text, 'vphone-windows', 'YesNo', 'Information') -eq 'Yes') {
@@ -1091,7 +1092,7 @@ namespace VPhone {
             } else { [void][Windows.Forms.MessageBox]::Show($f, $text, 'vphone-windows', 'OK', 'Information') }
         }
     }.GetNewClosure()
-    if ($version) { & $checkNow $false }
+    # Cellular beta builds do not follow the upstream update channel.
     $view = New-Object Windows.Forms.Panel
     $view.Dock = 'Fill'; $view.BackColor = [Drawing.Color]::Black
     $screenBacking = New-Object Windows.Forms.Panel
@@ -1233,7 +1234,7 @@ namespace VPhone {
     # meanwhile. $later runs $what there (its own text, so it sees only its arguments and the
     # functions below), then calls $then here with the result and, if it failed, the reason.
     $iss = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
-    foreach ($name in 'Format-VphonedError', 'Invoke-VphonedHttp', 'Invoke-Vphoned', 'Save-VphoneScreenshot', 'Sync-VphoneClock', 'Get-VphoneApps', 'Invoke-Qmp', 'Get-VphoneFold', 'Switch-VphoneFold', 'Switch-SilentMode', 'Add-VphoneGLESKey', 'Enable-VphoneGLES', 'Enable-VphoneSsh', 'Read-VphoneBytes', 'Get-BigEndian32', 'Get-VphoneAdhocFixes', 'Repair-VphoneTweakSignatures', 'Test-RecoveryMode', 'Invoke-VphonePoll') {
+    foreach ($name in 'Get-VPhoneCellular', 'Set-VPhoneCellular', 'Format-VphonedError', 'Invoke-VphonedHttp', 'Invoke-Vphoned', 'Save-VphoneScreenshot', 'Sync-VphoneClock', 'Get-VphoneApps', 'Invoke-Qmp', 'Get-VphoneFold', 'Switch-VphoneFold', 'Switch-SilentMode', 'Add-VphoneGLESKey', 'Enable-VphoneGLES', 'Enable-VphoneSsh', 'Read-VphoneBytes', 'Get-BigEndian32', 'Get-VphoneAdhocFixes', 'Repair-VphoneTweakSignatures', 'Test-RecoveryMode', 'Invoke-VphonePoll') {
         $iss.Commands.Add((New-Object Management.Automation.Runspaces.SessionStateFunctionEntry($name, (Get-Item "function:$name").Definition)))
     }
     foreach ($v in @(@('Port', $Port), @('Qmp', $Qmp), @('ErrorActionPreference', 'Stop'))) {
@@ -1600,6 +1601,15 @@ namespace VPhone {
         $f.Close()
     }.GetNewClosure())
     [void]$mPhone.DropDownItems.Add($mipmapItem)
+    $cellularItem = New-Object Windows.Forms.ToolStripMenuItem
+    $cellularItem.Text = '&Cellular...'
+    $openCellular = ${function:Show-VPhoneCellular}
+    $cellularItem.Add_Click({
+        if (-not $st.ready) { $state.Text = 'iOS is still starting'; return }
+        if ($st.paused) { $state.Text = 'Paused: press Ctrl+P to continue'; return }
+        & $openCellular $f $later
+    }.GetNewClosure())
+    [void]$mPhone.DropDownItems.Add($cellularItem)
     # A new phone has Location Services off and no position (it has no GPS). This turns them on and
     # sets the position the user types, as Settings and a simulated location would; nothing is
     # changed without asking. Weather still asks for its permission once, as on a phone.

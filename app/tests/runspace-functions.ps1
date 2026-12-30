@@ -13,6 +13,9 @@ $loop = $ast.Find({ param($n) $n -is [Management.Automation.Language.ForEachStat
 if (-not $loop) { throw 'The foreach that builds the background pool was not found.' }
 $pool = @($loop.Condition.FindAll({ param($n) $n -is [Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object Value)
 $defs = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $true))
+$cellular = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'vphone-cellular.ps1'), [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw "vphone-cellular.ps1 does not parse: $($errors[0].Message)" }
+$defs += @($cellular.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $true))
 $names = @($defs | ForEach-Object Name)
 function Commands($node) { @($node.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -and ($names -contains $_) } | Sort-Object -Unique) }
 

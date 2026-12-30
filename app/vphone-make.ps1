@@ -1,8 +1,8 @@
 # Makes a phone. On Windows alone by default (maker\vphone_make.py, since 0.6.0); with -Wsl, or any of the
 # parameters that only mean something there, in WSL as before.
 param(
-    [string]$Destination = (Join-Path $env:LOCALAPPDATA 'vphone-windows\phone'),
-    [string]$Log = (Join-Path $env:LOCALAPPDATA 'vphone-windows\make.log'),
+    [string]$Destination = (Join-Path $env:LOCALAPPDATA 'vphone-cellular\phone'),
+    [string]$Log = (Join-Path $env:LOCALAPPDATA 'vphone-cellular\make.log'),
     # Where the downloads are kept for the next phone. Empty: vphone-make-files beside the phone's folder.
     [string]$Files = '',
     # Delete the downloaded firmware when the phone is made.

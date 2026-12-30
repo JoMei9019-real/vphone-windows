@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Cellular beta 1 (Windows)
+
+- Phone > Cellular... edits two simulated lines with a Vodafone.de preset,
+  carrier labels and WCDMA, LTE, NR NSA and NR. The panel checks the returned
+  service state and reports conflicts with changes in iOS Settings.
+- The native phone maker uses VPhone 3.5.1 guest components on new phones.
+  Existing phone images and the legacy WSL maker stay unchanged.
+- Separate installation folder and phone list. See CELLULAR.txt for setup.
+  Windows boot and the iOS UI are unverified in this build.
+
 ## 0.6.1 — 2026-12-27
 
 ### Fixed
