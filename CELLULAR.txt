@@ -1,0 +1,34 @@
+vphone Cellular  |  0.6.1 Beta 1
+Independent Windows x64 build for simulated cellular service
+
+1. Start vphone-cellular from the Windows Start menu. Make a new iPhone 16.
+   Use the native Windows maker. Leave "Make it in WSL instead" unchecked.
+   The original maker estimates about 75 GiB free and 14 GB of downloads.
+   The installer contains no iOS image. Your existing phones stay separate.
+2. Wait until iOS is ready. Open Phone > Cellular... in the Windows menu.
+3. Pick Vodafone.de / 5G SA, then Apply. The editor checks the reply from
+   the phone. Close and reopen iOS Settings if Cellular has not refreshed.
+4. To change operators, type a label or use the list. Choose 3G, LTE,
+   5G NSA or 5G SA. Use No SIM to remove a line. The SIM switch disables
+   an installed line while keeping its radio type. Reload discards edits.
+   To add a second SIM, choose its network, set its name and select an
+   active line for mobile data and the default line. Apply to confirm.
+
+Limits
+The names are labels. There is no physical SIM, Vodafone account, call,
+text message or real radio link. Both 5G modes use the upstream 5G icon.
+The data selection does not route your PC's traffic. Actual iOS visuals
+and guest startup on Windows have not been verified for this beta.
+Stock and WSL images do not receive the new provider from this installer.
+If the provider is unavailable, create a separate phone with this build.
+Do not delete or overwrite your existing phone. Test with sample data.
+
+Source and licensing
+Original Windows project and unchanged Windows binaries, version 0.6.1
+https://github.com/atomsprout/vphone-windows/releases/tag/v0.6.1
+Corresponding sources there include qemu-vphone, reims-vgpu, metal2vulkan
+and vphone-maker source archives. See LICENSE and the licenses directory.
+The native maker downloads guest resources from vphone-cli version 3.5.1
+https://github.com/Lakr233/vphone-cli/releases/tag/3.5.1
+The launcher, SIM panel, native maker script and installer are modified.
+The original README covers the stock version. Follow this guide for SIMs.

@@ -207,7 +207,7 @@ function Get-FolderKey([string]$Folder) {
 
 # What the launcher wrote about a phone when it started it, one file per emulator process: the window's
 # port and drop file are nowhere else.
-$RunningFolder = Join-Path $(if ($env:APPDATA) { $env:APPDATA } else { [IO.Path]::GetTempPath() }) 'vphone-windows/running'
+$RunningFolder = Join-Path $(if ($env:APPDATA) { $env:APPDATA } else { [IO.Path]::GetTempPath() }) 'vphone-cellular/running'
 
 # The folder, ports and guest CPUs in an emulator's command line, for a phone that has no such file.
 function Read-EmulatorArguments([string]$Line) {
